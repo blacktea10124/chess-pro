@@ -1,0 +1,686 @@
+﻿<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>極速高智商西洋棋 AI</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #2c3e50;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        h1 { margin-bottom: 5px; }
+
+        #status {
+            font-size: 1.2rem;
+            margin-bottom: 15px;
+            font-weight: bold;
+            color: #f1c40f;
+            height: 35px;
+        }
+
+        #chessboard {
+            display: grid;
+            grid-template-columns: repeat(8, 60px);
+            grid-template-rows: repeat(8, 60px);
+            border: 6px solid #1a252f;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border-radius: 4px;
+            position: relative;
+        }
+
+        .square {
+            width: 60px;
+            height: 60px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 44px;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .white-square { background-color: #f0d9b5; }
+        .black-square { background-color: #b58863; }
+        .selected { background-color: #7b61ff !important; }
+        .in-check-king { background-color: #e74c3c !important; }
+
+        button {
+            margin-top: 20px;
+            padding: 10px 20px;
+            font-size: 1rem;
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        button:hover { background-color: #c0392b; }
+
+        #promotion-modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .modal-content {
+            background: #34495e;
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.5);
+        }
+
+        .promotion-options {
+            display: flex;
+            gap: 15px;
+            margin-top: 15px;
+        }
+
+        .promotion-btn {
+            font-size: 45px;
+            width: 70px;
+            height: 70px;
+            background: #ecf0f1;
+            border: 2px solid #bdc3c7;
+            border-radius: 8px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.1s, background 0.2s;
+        }
+
+        .promotion-btn:hover {
+            background: #3498db;
+            transform: scale(1.1);
+        }
+    </style>
+</head>
+<body>
+
+    <h1>⚡ 極速高智商西洋棋 AI</h1>
+    <div id="status">輪到你 (白方)</div>
+    <div id="chessboard"></div>
+    <button onclick="initGame()">重新開始遊戲</button>
+
+    <div id="promotion-modal">
+        <div class="modal-content">
+            <h3>🎉 兵抵達底線！請選擇升變棋子：</h3>
+            <div class="promotion-options">
+                <div class="promotion-btn" onclick="selectPromotion('Q')">♕</div>
+                <div class="promotion-btn" onclick="selectPromotion('R')">♖</div>
+                <div class="promotion-btn" onclick="selectPromotion('B')">♗</div>
+                <div class="promotion-btn" onclick="selectPromotion('N')">♘</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const pieces = {
+            'r': '♜', 'n': '♞', 'b': '♝', 'q': '♛', 'k': '♚', 'p': '♟',
+            'R': '♖', 'N': '♘', 'B': '♗', 'Q': '♕', 'K': '♔', 'P': '♙'
+        };
+
+        const initialBoard = [
+            ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'],
+            ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
+            ['', '', '', '', '', '', '', ''],
+            ['', '', '', '', '', '', '', ''],
+            ['', '', '', '', '', '', '', ''],
+            ['', '', '', '', '', '', '', ''],
+            ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
+            ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R']
+        ];
+
+        const pieceValues = {
+            'p': 100, 'n': 320, 'b': 330, 'r': 500, 'q': 900, 'k': 20000,
+            'P': 100, 'N': 320, 'B': 330, 'R': 500, 'Q': 900, 'K': 20000
+        };
+
+        const pawnEval = [
+            [0,  0,  0,  0,  0,  0,  0,  0],
+            [50, 50, 50, 50, 50, 50, 50, 50],
+            [10, 10, 20, 30, 30, 20, 10, 10],
+            [ 5,  5, 10, 25, 25, 10,  5,  5],
+            [ 0,  0,  0, 20, 20,  0,  0,  0],
+            [ 5, -5,-10,  0,  0,-10, -5,  5],
+            [ 5, 10, 10,-20,-20, 10, 10,  5],
+            [ 0,  0,  0,  0,  0,  0,  0,  0]
+        ];
+
+        const knightEval = [
+            [-50,-40,-30,-30,-30,-30,-40,-50],
+            [-40,-20,  0,  0,  0,  0,-20,-40],
+            [-30,  0, 10, 15, 15, 10,  0,-30],
+            [-30,  5, 15, 20, 20, 15,  5,-30],
+            [-30,  0, 15, 20, 20, 15,  0,-30],
+            [-30,  5, 10, 15, 15, 10,  5,-30],
+            [-40,-20,  0,  5,  5,  0,-20,-40],
+            [-50,-40,-30,-30,-30,-30,-40,-50]
+        ];
+
+        const bishopEval = [
+            [-20,-10,-10,-10,-10,-10,-10,-20],
+            [-10,  0,  0,  0,  0,  0,  0,-10],
+            [-10,  0,  5, 10, 10,  5,  0,-10],
+            [-10,  5,  5, 10, 10,  5,  5,-10],
+            [-10,  0, 10, 10, 10, 10,  0,-10],
+            [-10, 10, 10, 10, 10, 10, 10,-10],
+            [-10,  5,  0,  0,  0,  0,  5,-10],
+            [-20,-10,-10,-10,-10,-10,-10,-20]
+        ];
+
+        const rookEval = [
+            [  0,  0,  0,  0,  0,  0,  0,  0],
+            [  5, 10, 10, 10, 10, 10, 10,  5],
+            [ -5,  0,  0,  0,  0,  0,  0, -5],
+            [ -5,  0,  0,  0,  0,  0,  0, -5],
+            [ -5,  0,  0,  0,  0,  0,  0, -5],
+            [ -5,  0,  0,  0,  0,  0,  0, -5],
+            [ -5,  0,  0,  0,  0,  0,  0, -5],
+            [  0,  0,  0,  5,  5,  0,  0,  0]
+        ];
+
+        let board = [];
+        let selectedSquare = null;
+        let isPlayerTurn = true;
+        let gameOver = false;
+        let pendingPromotion = null;
+
+        let hasMoved = {
+            'K': false, 'R_left': false, 'R_right': false,
+            'k': false, 'r_left': false, 'r_right': false
+        };
+
+        // ⚡ 極速複製陣列函數 (取代 JSON.parse/stringify)
+        function cloneBoard(b) {
+            let newB = new Array(8);
+            for (let i = 0; i < 8; i++) {
+                newB[i] = b[i].slice();
+            }
+            return newB;
+        }
+
+        function initGame() {
+            board = cloneBoard(initialBoard);
+            selectedSquare = null;
+            isPlayerTurn = true;
+            gameOver = false;
+            pendingPromotion = null;
+            hasMoved = { 'K': false, 'R_left': false, 'R_right': false, 'k': false, 'r_left': false, 'r_right': false };
+            document.getElementById('promotion-modal').style.display = 'none';
+            updateStatusText();
+            renderBoard();
+        }
+
+        function renderBoard() {
+            const boardEl = document.getElementById('chessboard');
+            boardEl.innerHTML = '';
+
+            const isWhiteInCheck = isKingInCheck(true, board);
+            const isBlackInCheck = isKingInCheck(false, board);
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const square = document.createElement('div');
+                    const isWhiteSquare = (r + c) % 2 === 0;
+                    square.className = `square ${isWhiteSquare ? 'white-square' : 'black-square'}`;
+
+                    const piece = board[r][c];
+                    if (piece) {
+                        square.textContent = pieces[piece];
+                        square.style.color = piece === piece.toUpperCase() ? '#ffffff' : '#000000';
+                        if (piece === piece.toUpperCase()) {
+                            square.style.textShadow = '0 0 3px #000';
+                        }
+                    }
+
+                    if (selectedSquare && selectedSquare.r === r && selectedSquare.c === c) {
+                        square.classList.add('selected');
+                    }
+
+                    if ((isWhiteInCheck && piece === 'K') || (isBlackInCheck && piece === 'k')) {
+                        square.classList.add('in-check-king');
+                    }
+
+                    square.onclick = () => handleSquareClick(r, c);
+                    boardEl.appendChild(square);
+                }
+            }
+        }
+
+        function handleSquareClick(r, c) {
+            if (!isPlayerTurn || gameOver || pendingPromotion) return;
+
+            const piece = board[r][c];
+            const isWhitePiece = piece && piece === piece.toUpperCase();
+
+            if (selectedSquare) {
+                if (selectedSquare.r === r && selectedSquare.c === c) {
+                    selectedSquare = null;
+                } else if (isWhitePiece) {
+                    selectedSquare = { r, c };
+                } else {
+                    if (isStrictlyLegalMove(selectedSquare.r, selectedSquare.c, r, c, true)) {
+                        const isPromotion = makeMove(selectedSquare.r, selectedSquare.c, r, c);
+                        selectedSquare = null;
+                        renderBoard();
+
+                        if (isPromotion) return;
+
+                        afterPlayerMove();
+                        return;
+                    } else {
+                        if (isKingInCheck(true, board)) {
+                            alert('⚠️ 你正處於【將軍】狀態，必須做解將移動！');
+                        } else {
+                            alert('⚠️ 不符合走法規定！');
+                        }
+                    }
+                }
+            } else if (isWhitePiece) {
+                selectedSquare = { r, c };
+            }
+
+            renderBoard();
+        }
+
+        function afterPlayerMove() {
+            if (checkGameOver(false)) return;
+
+            isPlayerTurn = false;
+            updateStatusText('🤖 電腦思考中...');
+
+            setTimeout(() => {
+                makeSmartAIMove();
+                renderBoard();
+                if (checkGameOver(true)) return;
+                isPlayerTurn = true;
+                updateStatusText();
+            }, 10);
+        }
+
+        function selectPromotion(pieceType) {
+            if (!pendingPromotion) return;
+
+            board[pendingPromotion.r][pendingPromotion.c] = pieceType;
+            document.getElementById('promotion-modal').style.display = 'none';
+            pendingPromotion = null;
+
+            renderBoard();
+            afterPlayerMove();
+        }
+
+        function makeSmartAIMove() {
+            if (gameOver) return;
+
+            const searchDepth = 3;
+            let bestMove = null;
+            let bestValue = -Infinity;
+
+            let legalMoves = getAllLegalMoves(false, board);
+
+            legalMoves.sort((a, b) => {
+                const captureA = board[a.toR][a.toC] ? pieceValues[board[a.toR][a.toC].toLowerCase()] : 0;
+                const captureB = board[b.toR][b.toC] ? pieceValues[board[b.toR][b.toC].toLowerCase()] : 0;
+                return captureB - captureA;
+            });
+
+            for (let move of legalMoves) {
+                let tempBoard = cloneBoard(board);
+                applyMoveToBoard(tempBoard, move);
+
+                let boardValue = minimax(tempBoard, searchDepth - 1, -Infinity, Infinity, false);
+
+                if (boardValue > bestValue) {
+                    bestValue = boardValue;
+                    bestMove = move;
+                }
+            }
+
+            if (bestMove) {
+                makeMove(bestMove.fromR, bestMove.fromC, bestMove.toR, bestMove.toC);
+            }
+        }
+
+        function minimax(currentBoard, depth, alpha, beta, isMaximizing) {
+            if (depth === 0) {
+                return quiescenceSearch(currentBoard, alpha, beta, isMaximizing, 2);
+            }
+
+            const isWhiteTurn = !isMaximizing;
+            let legalMoves = getAllLegalMoves(isWhiteTurn, currentBoard);
+
+            if (legalMoves.length === 0) {
+                if (isKingInCheck(isWhiteTurn, currentBoard)) {
+                    return isMaximizing ? -99999 : 99999;
+                }
+                return 0;
+            }
+
+            if (isMaximizing) {
+                let maxEval = -Infinity;
+                for (let move of legalMoves) {
+                    let tempBoard = cloneBoard(currentBoard);
+                    applyMoveToBoard(tempBoard, move);
+                    let evalVal = minimax(tempBoard, depth - 1, alpha, beta, false);
+                    maxEval = Math.max(maxEval, evalVal);
+                    alpha = Math.max(alpha, evalVal);
+                    if (beta <= alpha) break;
+                }
+                return maxEval;
+            } else {
+                let minEval = Infinity;
+                for (let move of legalMoves) {
+                    let tempBoard = cloneBoard(currentBoard);
+                    applyMoveToBoard(tempBoard, move);
+                    let evalVal = minimax(tempBoard, depth - 1, alpha, beta, true);
+                    minEval = Math.min(minEval, evalVal);
+                    beta = Math.min(beta, evalVal);
+                    if (beta <= alpha) break;
+                }
+                return minEval;
+            }
+        }
+
+        function quiescenceSearch(currentBoard, alpha, beta, isMaximizing, maxQDepth) {
+            let standPat = evaluateBoard(currentBoard);
+
+            if (isMaximizing) {
+                if (standPat >= beta) return beta;
+                if (alpha < standPat) alpha = standPat;
+            } else {
+                if (standPat <= alpha) return alpha;
+                if (beta > standPat) beta = standPat;
+            }
+
+            if (maxQDepth <= 0) return standPat;
+
+            const isWhiteTurn = !isMaximizing;
+            let captureMoves = getAllLegalMoves(isWhiteTurn, currentBoard).filter(m => currentBoard[m.toR][m.toC] !== '');
+
+            for (let move of captureMoves) {
+                let tempBoard = cloneBoard(currentBoard);
+                applyMoveToBoard(tempBoard, move);
+                let score = quiescenceSearch(tempBoard, alpha, beta, !isMaximizing, maxQDepth - 1);
+
+                if (isMaximizing) {
+                    if (score >= beta) return beta;
+                    if (score > alpha) alpha = score;
+                } else {
+                    if (score <= alpha) return alpha;
+                    if (score < beta) beta = score;
+                }
+            }
+
+            return isMaximizing ? alpha : beta;
+        }
+
+        function evaluateBoard(currentBoard) {
+            let totalEval = 0;
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const piece = currentBoard[r][c];
+                    if (piece) {
+                        const isWhite = piece === piece.toUpperCase();
+                        const type = piece.toLowerCase();
+                        let value = pieceValues[type];
+
+                        if (type === 'p') value += isWhite ? pawnEval[7 - r][c] : pawnEval[r][c];
+                        if (type === 'n') value += knightEval[r][c];
+                        if (type === 'b') value += bishopEval[r][c];
+                        if (type === 'r') value += rookEval[r][c];
+
+                        totalEval += isWhite ? -value : value;
+                    }
+                }
+            }
+            return totalEval;
+        }
+
+        function getAllLegalMoves(isWhite, currentBoard) {
+            let legalMoves = [];
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const piece = currentBoard[r][c];
+                    if (piece && (isWhite ? piece === piece.toUpperCase() : piece === piece.toLowerCase())) {
+                        for (let tr = 0; tr < 8; tr++) {
+                            for (let tc = 0; tc < 8; tc++) {
+                                if (isStrictlyLegalMoveOnBoard(r, c, tr, tc, isWhite, currentBoard)) {
+                                    legalMoves.push({ fromR: r, fromC: c, toR: tr, toC: tc });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return legalMoves;
+        }
+
+        function applyMoveToBoard(b, move) {
+            b[move.toR][move.toC] = b[move.fromR][move.fromC];
+            b[move.fromR][move.fromC] = '';
+        }
+
+        function isStrictlyLegalMove(fromR, fromC, toR, toC, isWhite) {
+            return isStrictlyLegalMoveOnBoard(fromR, fromC, toR, toC, isWhite, board);
+        }
+
+        function isStrictlyLegalMoveOnBoard(fromR, fromC, toR, toC, isWhite, currentBoard) {
+            const piece = currentBoard[fromR][fromC];
+            if (!isValidBasicMove(fromR, fromC, toR, toC, piece, currentBoard)) return false;
+
+            const tempBoard = cloneBoard(currentBoard);
+
+            if (piece.toLowerCase() === 'k' && Math.abs(toC - fromC) === 2) {
+                if (isKingInCheck(isWhite, currentBoard)) return false;
+                const direction = toC - fromC > 0 ? 1 : -1;
+                let tempBoard1 = cloneBoard(currentBoard);
+                tempBoard1[fromR][fromC + direction] = tempBoard1[fromR][fromC];
+                tempBoard1[fromR][fromC] = '';
+                if (isKingInCheck(isWhite, tempBoard1)) return false;
+            }
+
+            tempBoard[toR][toC] = tempBoard[fromR][fromC];
+            tempBoard[fromR][fromC] = '';
+
+            if (isKingInCheck(isWhite, tempBoard)) return false;
+
+            return true;
+        }
+
+        function isKingInCheck(isWhite, currentBoard) {
+            let kingR = -1, kingC = -1;
+            const targetKing = isWhite ? 'K' : 'k';
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    if (currentBoard[r][c] === targetKing) {
+                        kingR = r; kingC = c; break;
+                    }
+                }
+            }
+            if (kingR === -1) return true;
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const piece = currentBoard[r][c];
+                    if (piece) {
+                        const isEnemy = isWhite ? (piece === piece.toLowerCase()) : (piece === piece.toUpperCase());
+                        if (isEnemy && isValidBasicMove(r, c, kingR, kingC, piece, currentBoard)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        function isValidBasicMove(fromR, fromC, toR, toC, piece, currentBoard) {
+            const dr = toR - fromR;
+            const dc = toC - fromC;
+            const targetPiece = currentBoard[toR][toC];
+            const type = piece.toLowerCase();
+            const isWhite = piece === piece.toUpperCase();
+
+            if (targetPiece && (isWhite === (targetPiece === targetPiece.toUpperCase()))) return false;
+
+            if (type === 'p') {
+                const dir = isWhite ? -1 : 1;
+                if (dc === 0 && dr === dir && !targetPiece) return true;
+                if (dc === 0 && dr === 2 * dir && !targetPiece && !currentBoard[fromR + dir][fromC] && ((isWhite && fromR === 6) || (!isWhite && fromR === 1))) return true;
+                if (Math.abs(dc) === 1 && dr === dir && targetPiece) return true;
+                return false;
+            }
+            if (type === 'r') {
+                if (dr !== 0 && dc !== 0) return false;
+                return isPathClear(fromR, fromC, toR, toC, currentBoard);
+            }
+            if (type === 'n') {
+                return (Math.abs(dr) === 2 && Math.abs(dc) === 1) || (Math.abs(dr) === 1 && Math.abs(dc) === 2);
+            }
+            if (type === 'b') {
+                if (Math.abs(dr) !== Math.abs(dc)) return false;
+                return isPathClear(fromR, fromC, toR, toC, currentBoard);
+            }
+            if (type === 'q') {
+                if (dr !== 0 && dc !== 0 && Math.abs(dr) !== Math.abs(dc)) return false;
+                return isPathClear(fromR, fromC, toR, toC, currentBoard);
+            }
+            if (type === 'k') {
+                if (Math.abs(dr) <= 1 && Math.abs(dc) <= 1) return true;
+                if (dr === 0 && Math.abs(dc) === 2) {
+                    if (isWhite) {
+                        if (hasMoved['K']) return false;
+                        if (dc === 2) {
+                            if (hasMoved['R_right'] || currentBoard[7][5] !== '' || currentBoard[7][6] !== '') return false;
+                        } else {
+                            if (hasMoved['R_left'] || currentBoard[7][1] !== '' || currentBoard[7][2] !== '' || currentBoard[7][3] !== '') return false;
+                        }
+                    } else {
+                        if (hasMoved['k']) return false;
+                        if (dc === 2) {
+                            if (hasMoved['r_right'] || currentBoard[0][5] !== '' || currentBoard[0][6] !== '') return false;
+                        } else {
+                            if (hasMoved['r_left'] || currentBoard[0][1] !== '' || currentBoard[0][2] !== '' || currentBoard[0][3] !== '') return false;
+                        }
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function isPathClear(fromR, fromC, toR, toC, currentBoard) {
+            const stepR = Math.sign(toR - fromR);
+            const stepC = Math.sign(toC - fromC);
+            let currR = fromR + stepR;
+            let currC = fromC + stepC;
+
+            while (currR !== toR || currC !== toC) {
+                if (currentBoard[currR][currC] !== '') return false;
+                currR += stepR;
+                currC += stepC;
+            }
+            return true;
+        }
+
+        function makeMove(fromR, fromC, toR, toC) {
+            const piece = board[fromR][fromC];
+
+            if (piece === 'K') hasMoved['K'] = true;
+            if (piece === 'k') hasMoved['k'] = true;
+            if (fromR === 7 && fromC === 0) hasMoved['R_left'] = true;
+            if (fromR === 7 && fromC === 7) hasMoved['R_right'] = true;
+            if (fromR === 0 && fromC === 0) hasMoved['r_left'] = true;
+            if (fromR === 0 && fromC === 7) hasMoved['r_right'] = true;
+
+            if (piece.toLowerCase() === 'k' && Math.abs(toC - fromC) === 2) {
+                if (toC === 6) {
+                    board[fromR][5] = board[fromR][7];
+                    board[fromR][7] = '';
+                } else if (toC === 2) {
+                    board[fromR][3] = board[fromR][0];
+                    board[fromR][0] = '';
+                }
+            }
+
+            board[toR][toC] = board[fromR][fromC];
+            board[fromR][fromC] = '';
+
+            if (piece === 'P' && toR === 0) {
+                pendingPromotion = { r: toR, c: toC };
+                document.getElementById('promotion-modal').style.display = 'flex';
+                return true; 
+            } else if (piece === 'p' && toR === 7) {
+                board[toR][toC] = 'q';
+            }
+            return false;
+        }
+
+        function updateStatusText(customMessage) {
+            if (customMessage) {
+                document.getElementById('status').textContent = customMessage;
+                return;
+            }
+
+            const inCheck = isKingInCheck(isPlayerTurn, board);
+            let text = isPlayerTurn ? '輪到你 (白方)' : '輪到電腦 (黑方)';
+            if (inCheck) {
+                text += ' ⚠️ 【將軍 (Check)】！';
+            }
+            document.getElementById('status').textContent = text;
+        }
+
+        function checkGameOver(targetIsWhite) {
+            let legalMoves = getAllLegalMoves(targetIsWhite, board);
+
+            if (legalMoves.length === 0) {
+                gameOver = true;
+                const inCheck = isKingInCheck(targetIsWhite, board);
+
+                if (inCheck) {
+                    if (targetIsWhite) {
+                        document.getElementById('status').textContent = '❌ 你的國王被【將死 (Checkmate)】！電腦贏了！';
+                    } else {
+                        document.getElementById('status').textContent = '🎉 恭喜！你擊敗了高智商 AI【將死 (Checkmate)】！';
+                    }
+                } else {
+                    document.getElementById('status').textContent = '🤝【逼和 (Stalemate)】！和局！';
+                }
+                return true;
+            }
+
+            let pieceCount = 0;
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    if (board[r][c] !== '') pieceCount++;
+                }
+            }
+            if (pieceCount === 2) {
+                gameOver = true;
+                document.getElementById('status').textContent = '🤝【和局】雙方只剩國王！';
+                return true;
+            }
+
+            return false;
+        }
+
+        initGame();
+    </script>
+</body>
+</html>
